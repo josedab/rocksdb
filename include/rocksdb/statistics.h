@@ -552,6 +552,20 @@ enum Tickers : uint32_t {
   // Failure to load the UDI during SST table open
   SST_USER_DEFINED_INDEX_LOAD_FAIL_COUNT,
 
+  // Bloom filter auto-tuning statistics
+  // Number of times Bloom filter configuration was auto-tuned
+  BLOOM_FILTER_AUTO_TUNE_COUNT,
+  // Current bits_per_key value from auto-tuner
+  BLOOM_FILTER_CURRENT_BITS_PER_KEY,
+  // Total Get operations tracked by auto-tuner
+  BLOOM_FILTER_AUTO_TUNE_GETS,
+  // False positives detected by auto-tuner
+  BLOOM_FILTER_AUTO_TUNE_FALSE_POSITIVES,
+  // True negatives (correctly rejected) detected by auto-tuner
+  BLOOM_FILTER_AUTO_TUNE_TRUE_NEGATIVES,
+  // Block reads avoided due to Bloom filters
+  BLOOM_FILTER_BLOCK_READS_AVOIDED,
+
   TICKER_ENUM_MAX
 };
 

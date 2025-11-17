@@ -280,6 +280,16 @@ const std::vector<std::pair<Tickers, std::string>> TickersNameMap = {
     {NUMBER_WBWI_INGEST, "rocksdb.number.wbwi.ingest"},
     {SST_USER_DEFINED_INDEX_LOAD_FAIL_COUNT,
      "rocksdb.sst.user.defined.index.load.fail.count"},
+    {BLOOM_FILTER_AUTO_TUNE_COUNT, "rocksdb.bloom.filter.auto.tune.count"},
+    {BLOOM_FILTER_CURRENT_BITS_PER_KEY,
+     "rocksdb.bloom.filter.current.bits.per.key"},
+    {BLOOM_FILTER_AUTO_TUNE_GETS, "rocksdb.bloom.filter.auto.tune.gets"},
+    {BLOOM_FILTER_AUTO_TUNE_FALSE_POSITIVES,
+     "rocksdb.bloom.filter.auto.tune.false.positives"},
+    {BLOOM_FILTER_AUTO_TUNE_TRUE_NEGATIVES,
+     "rocksdb.bloom.filter.auto.tune.true.negatives"},
+    {BLOOM_FILTER_BLOCK_READS_AVOIDED,
+     "rocksdb.bloom.filter.block.reads.avoided"},
 };
 
 const std::vector<std::pair<Histograms, std::string>> HistogramsNameMap = {

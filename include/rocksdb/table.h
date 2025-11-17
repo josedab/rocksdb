@@ -153,6 +153,52 @@ struct CacheUsageOptions {
 //                  "{prepopulate_block_cache=kFlushOnly;}"}}));
 // db->SetOptions({{"block_based_table_factory",
 //                  "{filter_policy=ribbonfilter:10;}"}});
+
+// Configuration for Bloom filter auto-tuning. Auto-tuning automatically
+// optimizes bits-per-key based on workload characteristics, balancing
+// memory usage and I/O performance.
+struct BloomFilterAutoTuningOptions {
+  // Enable auto-tuning. When enabled, RocksDB will automatically adjust
+  // bits_per_key for new SST files based on observed workload patterns.
+  // Default: false (manual configuration required)
+  bool enable_auto_tuning = false;
+
+  // Tuning interval: check and adjust configuration every N milliseconds.
+  // Shorter intervals enable faster adaptation to workload changes but
+  // increase overhead. Longer intervals reduce overhead but may be slower
+  // to adapt.
+  // Default: 60000 (1 minute)
+  uint64_t tuning_interval_ms = 60000;
+
+  // Relative cost weight for memory usage. This weight is used in the cost
+  // model to balance memory consumption against I/O performance.
+  // Higher values prioritize memory savings over I/O reduction.
+  // Default: 1.0
+  double memory_cost_weight = 1.0;
+
+  // Relative cost weight for I/O operations. This weight determines how
+  // much the auto-tuner prioritizes reducing false positives (and thus I/O).
+  // Higher values prioritize I/O reduction over memory savings.
+  // Default: 100.0 (I/O is typically 100x more expensive than memory)
+  double io_cost_weight = 100.0;
+
+  // Minimum bits per key to consider during optimization.
+  // Lower values save memory but increase false positive rate.
+  // Default: 5 (~10% false positive rate)
+  int min_bits_per_key = 5;
+
+  // Maximum bits per key to consider during optimization.
+  // Higher values reduce false positives but use more memory.
+  // Default: 20 (~0.01% false positive rate)
+  int max_bits_per_key = 20;
+
+  // Optional memory budget for Bloom filters (in bytes).
+  // If non-zero, the auto-tuner will not exceed this memory limit.
+  // 0 means unlimited (only constrained by max_bits_per_key).
+  // Default: 0 (unlimited)
+  size_t max_bloom_memory_bytes = 0;
+};
+
 struct BlockBasedTableOptions {
   static const char* kName() { return "BlockTableOptions"; }
   // @flush_block_policy_factory creates the instances of flush block policy.
@@ -498,6 +544,12 @@ struct BlockBasedTableOptions {
   // policy name or schema is unrecognized, or (b) filter_policy is nullptr.
   // See filter_policy regarding filters.
   std::shared_ptr<const FilterPolicy> filter_policy = nullptr;
+
+  // Auto-tuning configuration for Bloom filters. When enabled, RocksDB will
+  // automatically optimize bits_per_key based on workload characteristics.
+  // This is independent of manual filter_policy configuration above.
+  // See BloomFilterAutoTuningOptions for details.
+  BloomFilterAutoTuningOptions bloom_auto_tuning;
 
   // EXPERIMENTAL
   //
