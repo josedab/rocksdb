@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "monitoring/lock_profiler.h"
 #include "monitoring/statistics_impl.h"
 #include "port/port.h"
 #include "rocksdb/statistics.h"
@@ -20,17 +21,29 @@ class InstrumentedCondVar;
 class InstrumentedMutex {
  public:
   explicit InstrumentedMutex(bool adaptive = false)
-      : mutex_(adaptive), stats_(nullptr), clock_(nullptr), stats_code_(0) {}
+      : mutex_(adaptive),
+        stats_(nullptr),
+        clock_(nullptr),
+        stats_code_(0),
+        profiler_(nullptr),
+        lock_time_(0) {}
 
   explicit InstrumentedMutex(SystemClock* clock, bool adaptive = false)
-      : mutex_(adaptive), stats_(nullptr), clock_(clock), stats_code_(0) {}
+      : mutex_(adaptive),
+        stats_(nullptr),
+        clock_(clock),
+        stats_code_(0),
+        profiler_(nullptr),
+        lock_time_(0) {}
 
   InstrumentedMutex(Statistics* stats, SystemClock* clock, int stats_code,
                     bool adaptive = false)
       : mutex_(adaptive),
         stats_(stats),
         clock_(clock),
-        stats_code_(stats_code) {}
+        stats_code_(stats_code),
+        profiler_(nullptr),
+        lock_time_(0) {}
 
 #ifdef COERCE_CONTEXT_SWITCH
   InstrumentedMutex(Statistics* stats, SystemClock* clock, int stats_code,
@@ -39,14 +52,26 @@ class InstrumentedMutex {
         stats_(stats),
         clock_(clock),
         stats_code_(stats_code),
-        bg_cv_(bg_cv) {}
+        bg_cv_(bg_cv),
+        profiler_(nullptr),
+        lock_time_(0) {}
 #endif
 
   void Lock();
 
-  void Unlock() { mutex_.Unlock(); }
+  void Unlock();
 
   void AssertHeld() const { mutex_.AssertHeld(); }
+
+  // Set lock profiler and optional mutex name
+  void SetLockProfiler(LockProfiler* profiler,
+                       const std::string& name = "unnamed_mutex") {
+    profiler_ = profiler;
+    mutex_name_ = name;
+  }
+
+  // Get mutex name (for debugging)
+  const std::string& GetMutexName() const { return mutex_name_; }
 
  private:
   void LockInternal();
@@ -55,6 +80,9 @@ class InstrumentedMutex {
   Statistics* stats_;
   SystemClock* clock_;
   int stats_code_;
+  LockProfiler* profiler_;
+  std::string mutex_name_;
+  uint64_t lock_time_;  // Timestamp when lock was acquired
 #ifdef COERCE_CONTEXT_SWITCH
   InstrumentedCondVar* bg_cv_ = nullptr;
 #endif

@@ -28,7 +28,35 @@ void InstrumentedMutex::Lock() {
   PERF_CONDITIONAL_TIMER_FOR_MUTEX_GUARD(
       db_mutex_lock_nanos, stats_code_ == DB_MUTEX_WAIT_MICROS,
       stats_for_report(clock_, stats_), stats_code_);
-  LockInternal();
+
+  // Lock profiling
+  if (profiler_ && clock_) {
+    profiler_->RecordLockAttempt(mutex_name_);
+
+    uint64_t start_time = clock_->NowMicros();
+    bool waited = !mutex_.TryLock();
+
+    if (waited) {
+      // Contention occurred, wait for the lock
+      LockInternal();
+      uint64_t end_time = clock_->NowMicros();
+      profiler_->RecordWait(mutex_name_, end_time - start_time);
+    }
+
+    lock_time_ = clock_->NowMicros();
+  } else {
+    // No profiling, use normal lock
+    LockInternal();
+  }
+}
+
+void InstrumentedMutex::Unlock() {
+  // Record hold time if profiler is enabled
+  if (profiler_ && clock_) {
+    uint64_t hold_time = clock_->NowMicros() - lock_time_;
+    profiler_->RecordHold(mutex_name_, hold_time);
+  }
+  mutex_.Unlock();
 }
 
 void InstrumentedMutex::LockInternal() {

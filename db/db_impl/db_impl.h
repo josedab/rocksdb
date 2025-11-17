@@ -537,6 +537,11 @@ class DBImpl : public DB {
 
   using DB::ResetStats;
   Status ResetStats() override;
+
+  // Lock profiling API
+  std::vector<LockStats> GetLockContentionStats(size_t top_k = 10) override;
+  void ResetLockProfiler() override;
+
   // All the returned filenames start with "/"
   Status GetLiveFiles(std::vector<std::string>&, uint64_t* manifest_file_size,
                       bool flush_memtable = true) override;
@@ -1402,6 +1407,9 @@ class DBImpl : public DB {
   // `mutex_` can be a hot lock in some workloads, so it deserves dedicated
   // cachelines.
   mutable CacheAlignedInstrumentedMutex mutex_;
+
+  // Lock profiler for tracking mutex contention (optional)
+  std::unique_ptr<LockProfiler> lock_profiler_;
 
   ColumnFamilyHandleImpl* default_cf_handle_ = nullptr;
   InternalStats* default_cf_internal_stats_ = nullptr;

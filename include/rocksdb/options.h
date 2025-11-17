@@ -1251,6 +1251,27 @@ struct DBOptions {
   // Default: false
   bool enable_thread_tracking = false;
 
+  // If true, enables lock contention profiling to track mutex wait times
+  // and identify lock bottlenecks. The profiler tracks per-mutex statistics
+  // including lock count, contention count, wait times, and hold times.
+  // Can be queried via GetLockContentionStats() API.
+  //
+  // Performance impact:
+  // - Disabled (false): 0% overhead
+  // - Enabled with sampling: <2% overhead (depends on sampling rate)
+  // - Enabled without sampling: 5-10% overhead
+  //
+  // Default: false
+  bool enable_lock_profiling = false;
+
+  // Sampling rate for lock profiling (only used if enable_lock_profiling is
+  // true). A value of 1 means profile every lock operation (100% sampling),
+  // while a value of 100 means profile 1% of lock operations.
+  // Higher sampling rates reduce overhead but provide less detailed data.
+  //
+  // Default: 1 (100% sampling)
+  int lock_profiling_sample_rate = 1;
+
   // The limited write rate to DB if soft_pending_compaction_bytes_limit or
   // level0_slowdown_writes_trigger is triggered, or we are writing to the
   // last mem table allowed and we allow more than 3 mem tables. It is

@@ -276,6 +276,15 @@ DBImpl::DBImpl(const DBOptions& options, const std::string& dbname,
   if (write_buffer_manager_) {
     wbm_stall_.reset(new WBMStallInterface());
   }
+
+  // Initialize lock profiler if enabled
+  if (immutable_db_options_.enable_lock_profiling) {
+    lock_profiler_.reset(new LockProfiler());
+    lock_profiler_->SetSamplingRate(
+        immutable_db_options_.lock_profiling_sample_rate);
+    // Set profiler on the main DB mutex
+    mutex_.SetLockProfiler(lock_profiler_.get(), "db_mutex");
+  }
 }
 
 Status DBImpl::Resume() {
@@ -4652,6 +4661,19 @@ Status DBImpl::ResetStats() {
     }
   }
   return Status::OK();
+}
+
+std::vector<LockStats> DBImpl::GetLockContentionStats(size_t top_k) {
+  if (lock_profiler_) {
+    return lock_profiler_->GetTopContentionMutexes(top_k);
+  }
+  return std::vector<LockStats>();
+}
+
+void DBImpl::ResetLockProfiler() {
+  if (lock_profiler_) {
+    lock_profiler_->Reset();
+  }
 }
 
 bool DBImpl::GetAggregatedIntProperty(const Slice& property,

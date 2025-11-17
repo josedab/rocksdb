@@ -123,6 +123,30 @@ struct GetMergeOperandsOptions {
 using TablePropertiesCollection =
     std::unordered_map<std::string, std::shared_ptr<const TableProperties>>;
 
+// Statistics for a single mutex/lock, returned by GetLockContentionStats()
+struct LockStats {
+  std::string mutex_name;
+  uint64_t lock_count = 0;
+  uint64_t contention_count = 0;  // Times waited
+  uint64_t total_wait_time_us = 0;
+  uint64_t total_hold_time_us = 0;
+  uint64_t max_wait_time_us = 0;
+
+  // Helper methods for calculating derived metrics
+  double GetContentionRate() const {
+    return lock_count > 0 ? static_cast<double>(contention_count) / lock_count
+                          : 0.0;
+  }
+
+  uint64_t GetAvgWaitTimeUs() const {
+    return contention_count > 0 ? total_wait_time_us / contention_count : 0;
+  }
+
+  uint64_t GetAvgHoldTimeUs() const {
+    return lock_count > 0 ? total_hold_time_us / lock_count : 0;
+  }
+};
+
 // A DB is a persistent, versioned ordered map from keys to values.
 // A DB is safe for concurrent access from multiple threads without
 // any external synchronization.
@@ -1518,6 +1542,26 @@ class DB {
   virtual Status ResetStats() {
     return Status::NotSupported("Not implemented");
   }
+
+  // Get lock contention statistics from the lock profiler.
+  // Returns top-K mutexes sorted by total wait time.
+  // Only available if DBOptions::enable_lock_profiling is true.
+  //
+  // Example usage:
+  //   auto stats = db->GetLockContentionStats(10);
+  //   for (const auto& s : stats) {
+  //     printf("%s: %lu waits, %lu us total wait\n",
+  //            s.mutex_name.c_str(), s.contention_count,
+  //            s.total_wait_time_us);
+  //   }
+  virtual std::vector<LockStats> GetLockContentionStats(size_t top_k = 10) {
+    (void)top_k;
+    return std::vector<LockStats>();
+  }
+
+  // Reset the lock profiler statistics.
+  // Only available if DBOptions::enable_lock_profiling is true.
+  virtual void ResetLockProfiler() {}
 
   // Same as GetIntProperty(), but this one returns the aggregated int
   // property from all column families.
