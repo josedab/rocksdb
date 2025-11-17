@@ -45,6 +45,7 @@ class Comparator;
 class ConcurrentTaskLimiter;
 class Env;
 enum InfoLogLevel : unsigned char;
+enum class LogFormat;
 class SstFileManager;
 class FilterPolicy;
 class Logger;
@@ -764,6 +765,18 @@ struct DBOptions {
   // INFO_LEVEL when RocksDB is compiled in release mode, and DEBUG_LEVEL
   // when it is compiled in debug mode.
   InfoLogLevel info_log_level = Logger::kDefaultLogLevel;
+
+  // Format for log output. Controls whether logs are formatted as:
+  // - kText: Traditional text format (default, backward compatible)
+  // - kJSON: Structured JSON format for log aggregation systems
+  // - kLogfmt: Logfmt format (key=value pairs)
+  //
+  // Structured logging (kJSON/kLogfmt) enables integration with modern log
+  // aggregation and monitoring systems (ELK, Splunk, Datadog), making logs
+  // machine-readable and easier to query.
+  //
+  // Default: LogFormat::kText (backward compatible)
+  LogFormat log_format = static_cast<LogFormat>(0);  // LogFormat::kText
 
   // Number of open files that can be used by the DB.  You may need to
   // increase this if your database has a large working set. Value -1 means

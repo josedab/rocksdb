@@ -133,6 +133,7 @@ LIB_SOURCES =                                                   \
   logging/auto_roll_logger.cc                                   \
   logging/event_logger.cc                                       \
   logging/log_buffer.cc                                         \
+  logging/structured_logger.cc                                  \
   memory/arena.cc                                               \
   memory/concurrent_arena.cc                                    \
   memory/jemalloc_nodump_allocator.cc                           \
@@ -574,6 +575,7 @@ TEST_MAIN_SOURCES =                                                     \
   logging/auto_roll_logger_test.cc                                      \
   logging/env_logger_test.cc                                            \
   logging/event_logger_test.cc                                          \
+  logging/structured_logger_test.cc                                     \
   memory/arena_test.cc                                                  \
   memory/memory_allocator_test.cc                                       \
   memtable/inlineskiplist_test.cc                                       \
