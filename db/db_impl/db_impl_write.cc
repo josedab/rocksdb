@@ -2221,7 +2221,16 @@ Status DBImpl::DelayWrite(uint64_t num_bytes, WriteThread& write_thread,
 
     if (delay > 0) {
       if (write_options.no_slowdown) {
-        return Status::Incomplete("Write stall");
+        // Get write stall cause information for better diagnostics
+        std::string cause = write_controller_.GetStallCausesSummary();
+        return Status::Incomplete("Write stall triggered")
+            .WithOperation("Write")
+            .WithDetails(cause.empty() ? "Compaction cannot keep up with write rate"
+                                      : cause)
+            .WithContext("delay_microseconds", std::to_string(delay))
+            .WithRecoveryHint(
+                "Wait for compaction to complete or increase "
+                "max_background_jobs/max_background_compactions");
       }
       TEST_SYNC_POINT("DBImpl::DelayWrite:Sleep");
 
@@ -2257,7 +2266,17 @@ Status DBImpl::DelayWrite(uint64_t num_bytes, WriteThread& write_thread,
            write_controller_.IsStopped() &&
            !shutting_down_.load(std::memory_order_relaxed)) {
       if (write_options.no_slowdown) {
-        return Status::Incomplete("Write stall");
+        // Get write stall cause information for better diagnostics
+        std::string cause = write_controller_.GetStallCausesSummary();
+        return Status::Incomplete("Write stopped")
+            .WithOperation("Write")
+            .WithDetails(
+                cause.empty()
+                    ? "Writes completely stopped due to severe compaction lag"
+                    : cause)
+            .WithRecoveryHint(
+                "Critical: compaction severely behind. Wait for compaction "
+                "or increase max_background_jobs significantly");
       }
       delayed = true;
 

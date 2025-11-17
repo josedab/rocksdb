@@ -881,9 +881,13 @@ Status BlockBasedTable::Open(
   if (expected_unique_id != kNullUniqueId64x2) {
     auto props = rep->table_properties;
     if (!props) {
-      return Status::Corruption("Missing table properties on file " +
-                                std::to_string(cur_file_num) +
-                                " with known unique ID");
+      return Status::Corruption("Missing table properties")
+          .WithFilePath(file->file_name())
+          .WithContext("file_number", std::to_string(cur_file_num))
+          .WithDetails("File has known unique ID but table properties are missing")
+          .WithRecoveryHint(
+              "File may be corrupted or incomplete. "
+              "Try restoring from backup or running RepairDB()");
     }
     UniqueId64x2 actual_unique_id{};
     s = GetSstInternalUniqueId(props->db_id, props->db_session_id,
@@ -891,11 +895,16 @@ Status BlockBasedTable::Open(
                                /*force*/ true);
     assert(s.ok());  // because force=true
     if (expected_unique_id != actual_unique_id) {
-      return Status::Corruption(
-          "Mismatch in unique ID on table file " +
-          std::to_string(cur_file_num) +
-          ". Expected: " + InternalUniqueIdToHumanString(&expected_unique_id) +
-          " Actual: " + InternalUniqueIdToHumanString(&actual_unique_id));
+      return Status::Corruption("Unique ID mismatch")
+          .WithFilePath(file->file_name())
+          .WithContext("file_number", std::to_string(cur_file_num))
+          .WithDetails(
+              "Expected: " + InternalUniqueIdToHumanString(&expected_unique_id) +
+              ", Actual: " + InternalUniqueIdToHumanString(&actual_unique_id))
+          .WithRecoveryHint(
+              "File may have been replaced or corrupted. "
+              "This usually indicates a serious data integrity issue. "
+              "Restore correct file from backup.");
     }
     TEST_SYNC_POINT_CALLBACK("BlockBasedTable::Open::PassedVerifyUniqueId",
                              &actual_unique_id);

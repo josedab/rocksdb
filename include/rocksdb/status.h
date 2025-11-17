@@ -21,6 +21,7 @@
 #include <stdlib.h>
 #endif
 
+#include <map>
 #include <memory>
 #include <string>
 
@@ -506,6 +507,48 @@ class Status {
   // Returns the string "OK" for success.
   std::string ToString() const;
 
+  // Enhanced error context methods
+  // Add context information to error messages for better debugging
+  Status& WithContext(const std::string& key, const std::string& value) {
+    if (!context_) {
+      context_ = std::make_shared<std::map<std::string, std::string>>();
+    }
+    (*context_)[key] = value;
+    return *this;
+  }
+
+  Status& WithFilePath(const std::string& path) {
+    return WithContext("file_path", path);
+  }
+
+  Status& WithOffset(uint64_t offset) {
+    return WithContext("offset", std::to_string(offset));
+  }
+
+  Status& WithOperation(const std::string& op) {
+    return WithContext("operation", op);
+  }
+
+  Status& WithRecoveryHint(const std::string& hint) {
+    return WithContext("recovery_hint", hint);
+  }
+
+  Status& WithDetails(const std::string& details) {
+    return WithContext("details", details);
+  }
+
+  std::string GetContext(const std::string& key) const {
+    if (!context_) {
+      return "";
+    }
+    auto it = context_->find(key);
+    return it != context_->end() ? it->second : "";
+  }
+
+  bool HasContext() const {
+    return context_ && !context_->empty();
+  }
+
  protected:
   Code code_;
   SubCode subcode_;
@@ -516,6 +559,8 @@ class Status {
   // A nullptr state_ (which is at least the case for OK) means the extra
   // message is empty.
   std::unique_ptr<const char[]> state_;
+  // Enhanced error context - shared_ptr to avoid excessive copying
+  std::shared_ptr<std::map<std::string, std::string>> context_;
 #ifdef ROCKSDB_ASSERT_STATUS_CHECKED
   mutable bool checked_ = false;
 #endif  // ROCKSDB_ASSERT_STATUS_CHECKED
@@ -557,7 +602,8 @@ inline Status::Status(const Status& s)
       sev_(s.sev_),
       retryable_(s.retryable_),
       data_loss_(s.data_loss_),
-      scope_(s.scope_) {
+      scope_(s.scope_),
+      context_(s.context_) {
   s.MarkChecked();
   state_ = (s.state_ == nullptr) ? nullptr : CopyState(s.state_.get());
 }
@@ -567,7 +613,8 @@ inline Status::Status(const Status& s, Severity sev)
       sev_(sev),
       retryable_(s.retryable_),
       data_loss_(s.data_loss_),
-      scope_(s.scope_) {
+      scope_(s.scope_),
+      context_(s.context_) {
   s.MarkChecked();
   state_ = (s.state_ == nullptr) ? nullptr : CopyState(s.state_.get());
 }
@@ -582,6 +629,7 @@ inline Status& Status::operator=(const Status& s) {
     data_loss_ = s.data_loss_;
     scope_ = s.scope_;
     state_ = (s.state_ == nullptr) ? nullptr : CopyState(s.state_.get());
+    context_ = s.context_;
   }
   return *this;
 }
@@ -608,6 +656,7 @@ inline Status& Status::operator=(Status&& s) noexcept {
     scope_ = std::move(s.scope_);
     s.scope_ = 0;
     state_ = std::move(s.state_);
+    context_ = std::move(s.context_);
   }
   return *this;
 }
@@ -623,5 +672,27 @@ inline bool Status::operator!=(const Status& rhs) const {
   rhs.MarkChecked();
   return !(*this == rhs);
 }
+
+// Helper macros for enhanced error context
+// These macros make it easier to add context when returning errors
+
+// RETURN_WITH_CONTEXT: Return an error status with context if status is not OK
+// Usage:
+//   Status s = SomeOperation();
+//   if (!s.ok()) {
+//     return s.WithFilePath(filename).WithOperation("SomeOperation");
+//   }
+// Or use the macro for brevity:
+//   RETURN_IF_ERROR_WITH_CONTEXT(SomeOperation(),
+//                                 .WithFilePath(filename)
+//                                 .WithOperation("SomeOperation"));
+
+#define RETURN_IF_ERROR_WITH_CONTEXT(status_expr, ...)     \
+  do {                                                      \
+    Status _s = (status_expr);                              \
+    if (!_s.ok()) {                                         \
+      return std::move(_s) __VA_ARGS__;                     \
+    }                                                       \
+  } while (0)
 
 }  // namespace ROCKSDB_NAMESPACE

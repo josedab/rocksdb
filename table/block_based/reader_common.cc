@@ -53,12 +53,22 @@ Status VerifyBlockChecksum(const Footer& footer, const char* data,
       stored = crc32c::Unmask(stored);
       computed = crc32c::Unmask(computed);
     }
-    return Status::Corruption(
-        "block checksum mismatch: stored" +
-        std::string(modifier ? "(context removed)" : "") + " = " +
-        std::to_string(stored) + ", computed = " + std::to_string(computed) +
-        ", type = " + std::to_string(type) + "  in " + file_name + " offset " +
-        std::to_string(offset) + " size " + std::to_string(block_size));
+
+    // Build detailed error message with checksum values
+    std::string details = "Checksum mismatch (type=" + std::to_string(type) +
+                          "): expected=" + std::to_string(stored) +
+                          std::string(modifier ? " (context removed)" : "") +
+                          ", computed=" + std::to_string(computed) +
+                          ", block_size=" + std::to_string(block_size);
+
+    return Status::Corruption("Block checksum mismatch")
+        .WithFilePath(file_name)
+        .WithOffset(offset)
+        .WithDetails(details)
+        .WithRecoveryHint(
+            "Possible causes: disk corruption (check SMART status), "
+            "bit flip in memory, or incomplete write during crash. "
+            "Recovery: restore from backup or run RepairDB()");
   }
 }
 }  // namespace ROCKSDB_NAMESPACE

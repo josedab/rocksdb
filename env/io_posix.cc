@@ -61,17 +61,46 @@ IOStatus IOError(const std::string& context, const std::string& file_name,
                  int err_number) {
   switch (err_number) {
     case ENOSPC: {
-      IOStatus s = IOStatus::NoSpace(IOErrorMsg(context, file_name),
-                                     errnoStr(err_number).c_str());
+      IOStatus s = IOStatus::NoSpace(context, errnoStr(err_number).c_str());
       s.SetRetryable(true);
+      if (!file_name.empty()) {
+        s.WithFilePath(file_name)
+            .WithOperation(context)
+            .WithDetails("Disk is full or space quota exceeded")
+            .WithRecoveryHint(
+                "Free up disk space, increase volume size, or adjust quota");
+      }
       return s;
     }
     case ESTALE:
+      if (!file_name.empty()) {
+        return IOStatus::IOError(IOStatus::kStaleFile)
+            .WithFilePath(file_name)
+            .WithOperation(context)
+            .WithDetails("Stale NFS file handle")
+            .WithRecoveryHint(
+                "File may have been deleted or moved on NFS server. "
+                "Retry the operation or remount the filesystem");
+      }
       return IOStatus::IOError(IOStatus::kStaleFile);
     case ENOENT:
-      return IOStatus::PathNotFound(IOErrorMsg(context, file_name),
-                                    errnoStr(err_number).c_str());
+      if (!file_name.empty()) {
+        return IOStatus::PathNotFound(context, errnoStr(err_number).c_str())
+            .WithFilePath(file_name)
+            .WithOperation(context)
+            .WithDetails("File or directory does not exist")
+            .WithRecoveryHint(
+                "Verify the path exists. File may have been deleted by "
+                "external process or the path is incorrect");
+      }
+      return IOStatus::PathNotFound(context, errnoStr(err_number).c_str());
     default:
+      if (!file_name.empty()) {
+        return IOStatus::IOError(context, errnoStr(err_number).c_str())
+            .WithFilePath(file_name)
+            .WithOperation(context)
+            .WithContext("errno", std::to_string(err_number));
+      }
       return IOStatus::IOError(IOErrorMsg(context, file_name),
                                errnoStr(err_number).c_str());
   }

@@ -158,6 +158,61 @@ std::string Status::ToString() const {
     }
     result.append(state_.get());
   }
+
+  // Append enhanced error context if available
+  if (context_ && !context_->empty()) {
+    // Define preferred order for common context keys
+    const char* ordered_keys[] = {
+        "operation", "file_path", "offset", "details", "recovery_hint"};
+
+    for (const char* key : ordered_keys) {
+      auto it = context_->find(key);
+      if (it != context_->end()) {
+        result.append("\n  ");
+        // Capitalize first letter of key for display
+        std::string display_key = key;
+        if (!display_key.empty()) {
+          display_key[0] = static_cast<char>(toupper(display_key[0]));
+        }
+        // Replace underscores with spaces for better readability
+        for (char& c : display_key) {
+          if (c == '_') {
+            c = ' ';
+          }
+        }
+        result.append(display_key);
+        result.append(": ");
+        result.append(it->second);
+      }
+    }
+
+    // Append any other context keys not in the ordered list
+    for (const auto& [key, value] : *context_) {
+      bool found = false;
+      for (const char* ordered_key : ordered_keys) {
+        if (key == ordered_key) {
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        result.append("\n  ");
+        std::string display_key = key;
+        if (!display_key.empty()) {
+          display_key[0] = static_cast<char>(toupper(display_key[0]));
+        }
+        for (char& c : display_key) {
+          if (c == '_') {
+            c = ' ';
+          }
+        }
+        result.append(display_key);
+        result.append(": ");
+        result.append(value);
+      }
+    }
+  }
+
   return result;
 }
 
