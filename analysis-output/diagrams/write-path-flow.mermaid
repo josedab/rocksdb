@@ -1,0 +1,243 @@
+```mermaid
+sequenceDiagram
+    actor User
+    participant API as DB::Put()
+    participant WB as WriteBatch
+    participant WT as WriteThread
+    participant WAL as WAL Writer
+    participant MT as MemTable
+    participant BG as Background<br/>Flush Thread
+
+    User->>API: Put("key", "value")
+    API->>WB: Create WriteBatch
+    WB->>WT: Submit to WriteThread
+
+    Note over WT: Batch multiple<br/>concurrent writes
+
+    alt I am Group Leader
+        WT->>WT: Assign sequence numbers
+        WT->>WAL: Write group batch<br/>(single fsync)
+        WAL-->>WT: Persisted
+
+        par Parallel MemTable Writes
+            WT->>MT: Insert key1 (writer 1)
+            WT->>MT: Insert key2 (writer 2)
+            WT->>MT: Insert key3 (writer 3)
+        end
+
+        Note over MT: Lock-free skiplist<br/>concurrent inserts
+
+        WT->>WT: Signal group completion
+    else I am Follower
+        WT->>WT: Wait for leader
+    end
+
+    WT-->>API: Status::OK()
+    API-->>User: Success
+
+    Note over MT: MemTable fills up<br/>(reaches write_buffer_size)
+
+    MT->>MT: Mark as Immutable
+    MT->>BG: Trigger Flush Job
+
+    BG->>MT: Iterate all entries
+    BG->>BG: Sort & Compress
+    BG->>BG: Build SST file
+    Note over BG: Writes to L0:<br/>000123.sst
+    BG->>BG: Update Version<br/>(add new file)
+    BG->>WAL: Truncate old logs
+    BG->>MT: Delete immutable MemTable
+
+    Note over BG: Now available<br/>for reads
+```
+
+**Diagram: Detailed Write Path with Write Batching**
+
+## Write Path Phases
+
+### Phase 1: API Entry (Microseconds)
+1. User calls `DB::Put()`
+2. Internally creates `WriteBatch` with single entry
+3. Calls `DB::Write(WriteBatch*)`
+
+### Phase 2: WriteThread Coordination (Microseconds)
+**Key Optimization**: Instead of serializing all writes, batch them!
+
+**Without Batching**:
+```
+Write1 (wait for WAL sync) → Write2 (wait for WAL sync) → Write3...
+Each write pays ~100µs fsync cost
+Throughput: ~10K writes/sec
+```
+
+**With Batching**:
+```
+[Write1, Write2, Write3, Write4] batched together
+Single WAL sync for entire group
+Throughput: 100K-1M writes/sec
+```
+
+**State Machine**:
+1. **Join Group**: Writer joins batch group (may wait)
+2. **Leader Election**: First writer becomes leader
+3. **Leader Duties**:
+   - Assign monotonic sequence numbers
+   - Write WAL for entire group (single fsync)
+   - Coordinate parallel MemTable inserts
+4. **Follower Duties**: Wait for leader to complete
+5. **Completion**: All writers return with status
+
+### Phase 3: WAL Write (100-1000µs)
+**File Format** (`db/log_format.h`):
+```
+┌──────────┬────────┬────────┬─────────────┐
+│ CRC32    │ Length │ Type   │ Payload     │
+│ (4 bytes)│(2 bytes│(1 byte)│ (variable)  │
+└──────────┴────────┴────────┴─────────────┘
+```
+
+**Write Process**:
+1. Serialize WriteBatch to binary format
+2. Append to current WAL file (.log)
+3. If `WriteOptions::sync=true`, call fsync
+4. If `WriteOptions::sync=false`, rely on OS buffering
+
+**Durability Guarantee**:
+- With `sync=true`: Survives power loss (100-1000µs latency)
+- With `sync=false`: Survives process crash (5-50µs latency)
+
+### Phase 4: MemTable Insert (Microseconds)
+**Concurrent Insertion**:
+- Multiple writers insert in parallel
+- Lock-free skiplist allows concurrent inserts
+- No mutex contention (unlike hash table)
+
+**Internal Key Encoding**:
+```
+User Key: "mykey"
+Sequence Number: 12345678 (7 bytes, big-endian)
+Value Type: kTypeValue (1 byte)
+
+Internal Key: mykey|12345678|1
+              [user] [seqno BE] [type]
+```
+
+**Why Sequence Numbers?**
+- Establishes total order of writes
+- Enables MVCC (snapshots capture sequence number)
+- Multiple versions of same key can coexist
+
+### Phase 5: Background Flush (When MemTable Full)
+**Trigger Conditions**:
+- Active MemTable size ≥ `write_buffer_size` (default: 64MB)
+- Number of immutable MemTables ≥ `max_write_buffer_number - 1`
+
+**Flush Process**:
+1. Mark current MemTable as immutable
+2. Create new active MemTable (writes continue uninterrupted)
+3. Background thread picks up immutable MemTable
+4. Iterate all entries in sorted order
+5. Build SST file (with compression, bloom filter)
+6. Write to L0 (filename: `<number>.sst`)
+7. Update Version (atomic: add new file, remove MemTable)
+8. Truncate WAL segments no longer needed
+9. Delete immutable MemTable from memory
+
+**File Size**: Typically matches MemTable size (64-256MB)
+
+## Performance Characteristics
+
+### Latency Breakdown (Typical)
+
+**With `sync=true` (durable writes)**:
+```
+WriteThread coordination:     1-10µs
+WAL append + fsync:        100-1000µs  ← Dominant cost
+MemTable insert:              1-5µs
+Total latency:             100-1000µs (P50: ~200µs, P99: ~1ms)
+```
+
+**With `sync=false` (async writes)**:
+```
+WriteThread coordination:     1-10µs
+WAL append (buffered):        5-20µs
+MemTable insert:              1-5µs
+Total latency:               10-50µs (P50: ~20µs, P99: ~100µs)
+```
+
+### Throughput Optimization
+
+**Single-threaded**:
+```
+With sync=true:  ~5-10K writes/sec (limited by fsync)
+With sync=false: ~100K writes/sec (limited by CPU)
+```
+
+**Multi-threaded (with batching)**:
+```
+With sync=true:  100K-500K writes/sec (batch amortizes fsync)
+With sync=false: 500K-2M writes/sec (parallel memtable inserts)
+```
+
+**Key Insight**: Write batching amortizes expensive fsync across many operations.
+
+## Failure Scenarios & Recovery
+
+### Crash During Write (Before WAL fsync)
+- **Result**: Write lost
+- **Consistency**: Last committed write preserved
+- **Recovery**: Replay WAL up to last valid record
+
+### Crash After WAL fsync (Before MemTable)
+- **Result**: Write preserved in WAL
+- **Consistency**: Guaranteed
+- **Recovery**: Replay WAL, reconstruct MemTable
+
+### Crash During Flush
+- **Result**: Partial SST file on disk
+- **Consistency**: Maintained (version not updated)
+- **Recovery**: Delete incomplete SST, replay WAL
+
+## Configuration Tuning
+
+### For High Throughput (Batch Workloads)
+```cpp
+WriteOptions wo;
+wo.sync = false;  // Async WAL writes
+wo.disableWAL = false;  // Still use WAL for recovery
+
+Options options;
+options.write_buffer_size = 128MB;  // Larger memtable
+options.max_write_buffer_number = 4;  // More memtables
+options.max_background_jobs = 8;  // Parallel flush
+```
+
+### For Low Latency (Synchronous Writes)
+```cpp
+WriteOptions wo;
+wo.sync = true;  // Durable writes
+
+Options options;
+options.write_buffer_size = 64MB;
+options.allow_concurrent_memtable_write = true;  // Parallel inserts
+```
+
+### For Maximum Durability (Safety-Critical)
+```cpp
+WriteOptions wo;
+wo.sync = true;  // Every write synced
+wo.disableWAL = false;
+
+DBOptions db_options;
+db_options.manual_wal_flush = false;  // Auto-flush WAL
+db_options.avoid_flush_during_shutdown = false;  // Flush on close
+```
+
+## Code References
+
+- **WriteThread**: [`db/write_thread.h`](https://github.com/facebook/rocksdb/blob/f6c9c3bf/db/write_thread.h#L110)
+- **WAL Writer**: [`db/log_writer.h`](https://github.com/facebook/rocksdb/blob/f6c9c3bf/db/log_writer.h#L44)
+- **MemTable**: [`memtable/memtable.h`](https://github.com/facebook/rocksdb/blob/f6c9c3bf/memtable/memtable.h#L176)
+- **Flush Job**: [`db/flush_job.h`](https://github.com/facebook/rocksdb/blob/f6c9c3bf/db/flush_job.h#L60)
+- **Write Implementation**: [`db/db_impl/db_impl_write.cc`](https://github.com/facebook/rocksdb/blob/f6c9c3bf/db/db_impl/db_impl_write.cc#L290)
+```

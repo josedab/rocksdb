@@ -1,0 +1,186 @@
+```mermaid
+graph TB
+    subgraph "User Application"
+        A[Application Code]
+    end
+
+    subgraph "RocksDB Public API Layer"
+        B[DB Interface]
+        C[Options Configuration]
+        D[Iterator Interface]
+        E[WriteBatch]
+    end
+
+    subgraph "Core DB Implementation DBImpl"
+        F[Write Coordinator]
+        G[Read Coordinator]
+        H[Version Manager]
+        I[Background Jobs Scheduler]
+    end
+
+    subgraph "Write Path Components"
+        J[WriteThread<br/>Batch & Coordinate]
+        K[WAL Writer<br/>Durability]
+        L[MemTable<br/>In-Memory Buffer]
+    end
+
+    subgraph "Read Path Components"
+        M[SuperVersion<br/>Consistent Snapshot]
+        N[MemTable Lookup]
+        O[SST File Reader]
+        P[Block Cache]
+    end
+
+    subgraph "Background Processing"
+        Q[Flush Job<br/>MemTable → L0]
+        R[Compaction Job<br/>Merge SST Files]
+        S[VersionSet<br/>LSM State Machine]
+    end
+
+    subgraph "Storage Layer"
+        T[Active MemTable<br/>64-256MB SkipList]
+        U[Immutable MemTables<br/>Waiting for Flush]
+        V[L0 SST Files<br/>Overlapping]
+        W[L1+ SST Files<br/>Non-overlapping]
+        X[WAL Files<br/>.log]
+        Y[MANIFEST<br/>Version History]
+    end
+
+    subgraph "Infrastructure"
+        Z[Block Cache<br/>HyperClockCache]
+        AA[ThreadPool<br/>Background Workers]
+        AB[Env/FileSystem<br/>I/O Abstraction]
+        AC[Statistics<br/>Metrics Collection]
+    end
+
+    %% User to API
+    A --> B
+    A --> C
+    A --> D
+    A --> E
+
+    %% API to Core
+    B --> F
+    B --> G
+    D --> G
+    E --> F
+
+    %% Core to Subsystems
+    F --> J
+    G --> M
+    F --> I
+    G --> H
+
+    %% Write Path
+    J --> K
+    J --> L
+    K --> X
+    L --> T
+
+    %% Read Path
+    M --> N
+    M --> O
+    N --> T
+    N --> U
+    O --> V
+    O --> W
+    O --> P
+    P --> Z
+
+    %% Background Processing
+    I --> Q
+    I --> R
+    Q --> U
+    Q --> V
+    R --> V
+    R --> W
+    R --> S
+    S --> Y
+    Q --> S
+
+    %% Storage
+    T -.Flush.-> U
+    U -.Flush.-> V
+    V -.Compact.-> W
+
+    %% Infrastructure
+    I --> AA
+    F --> AB
+    G --> AB
+    F --> AC
+    G --> AC
+
+    style A fill:#e1f5ff
+    style B fill:#fff3cd
+    style F fill:#d4edda
+    style G fill:#d4edda
+    style T fill:#f8d7da
+    style V fill:#f8d7da
+    style W fill:#f8d7da
+    style Z fill:#d1ecf1
+```
+
+**Diagram: RocksDB High-Level Architecture**
+
+## Component Descriptions
+
+### API Layer
+- **DB Interface**: Primary user-facing API (Get, Put, Delete, NewIterator)
+- **Options Configuration**: 2000+ tuning parameters
+- **Iterator Interface**: Range scan abstraction
+- **WriteBatch**: Atomic write operations
+
+### Core Implementation (DBImpl)
+- **Write Coordinator**: Orchestrates write operations, manages WriteThread
+- **Read Coordinator**: Manages SuperVersion snapshots, coordinates reads
+- **Version Manager**: Tracks LSM tree state changes
+- **Background Jobs Scheduler**: Triggers flush and compaction
+
+### Write Path (Sequential I/O Optimized)
+1. **WriteThread**: Batches concurrent writes into groups
+2. **WAL Writer**: Appends to write-ahead log (durability)
+3. **MemTable**: In-memory sorted structure (skiplist)
+
+### Read Path (Multi-Level Lookup)
+1. **SuperVersion**: Reference-counted consistent snapshot
+2. **MemTable Lookup**: Check active + immutable memtables
+3. **SST File Reader**: Search L0 → L1 → ... → LN
+4. **Block Cache**: Caches decompressed blocks
+
+### Background Processing (Write Amplification Management)
+- **Flush Job**: Converts immutable MemTable to L0 SST file
+- **Compaction Job**: Merges SST files across levels
+- **VersionSet**: Manages version history via MANIFEST file
+
+### Storage Layer
+- **Active MemTable**: Current write buffer (mutable)
+- **Immutable MemTables**: Full buffers awaiting flush
+- **L0 SST Files**: Can have overlapping key ranges
+- **L1+ SST Files**: Non-overlapping, sorted within level
+- **WAL Files**: Sequential log for crash recovery
+- **MANIFEST**: Persistent version edit history
+
+### Infrastructure
+- **Block Cache**: Typically 512MB-8GB shared cache
+- **ThreadPool**: Configurable background workers
+- **Env/FileSystem**: Platform abstraction (POSIX, Windows)
+- **Statistics**: 100+ metrics for monitoring
+
+## Data Flow Summary
+
+**Write Flow**:
+```
+User → WriteBatch → WriteThread → WAL → MemTable → (Background) → SST
+```
+
+**Read Flow**:
+```
+User → SuperVersion → MemTable? → ImMemTable? → L0? → L1+? → NotFound
+                                      ↓              ↓      ↓
+                                  (with bloom filter checking and block cache lookup)
+```
+
+**Compaction Flow**:
+```
+Background Thread → Pick Files (Li + Li+1) → Merge → Write Li+1 → Update Version
+```
