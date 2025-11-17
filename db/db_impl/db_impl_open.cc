@@ -21,6 +21,7 @@
 #include "monitoring/persistent_stats_history.h"
 #include "monitoring/thread_status_util.h"
 #include "options/options_helper.h"
+#include "rocksdb/config_validator.h"
 #include "rocksdb/options.h"
 #include "rocksdb/table.h"
 #include "rocksdb/wal_filter.h"
@@ -2389,6 +2390,47 @@ Status DBImpl::Open(const DBOptions& db_options, const std::string& dbname,
   s = ValidateOptions(db_options, column_families);
   if (!s.ok()) {
     return s;
+  }
+
+  // Run comprehensive config validation if enabled (RFC-0001)
+  if (db_options.enable_config_validation &&
+      !db_options.bypass_config_validation) {
+    // Validate each column family's options
+    for (const auto& cf : column_families) {
+      Options combined_options(db_options, cf.options);
+      auto validation_result = ConfigValidator::Validate(
+          combined_options, dbname, db_options.validation_level);
+
+      if (!validation_result.IsValid()) {
+        // Log the validation failure
+        if (db_options.info_log) {
+          ROCKS_LOG_ERROR(db_options.info_log,
+                          "Config validation failed for column family '%s': %s",
+                          cf.name.c_str(),
+                          validation_result.status.ToString().c_str());
+        }
+        return validation_result.status;
+      }
+
+      // Log warnings even if validation passed
+      if (validation_result.HasWarnings() && db_options.info_log) {
+        for (const auto& warning : validation_result.warnings) {
+          ROCKS_LOG_WARN(db_options.info_log,
+                         "Config validation warning for column family '%s': %s",
+                         cf.name.c_str(), warning.c_str());
+        }
+      }
+
+      // Log suggestions
+      if (validation_result.HasSuggestions() && db_options.info_log) {
+        for (const auto& suggestion : validation_result.suggestions) {
+          ROCKS_LOG_INFO(db_options.info_log,
+                         "Config validation suggestion for column family '%s': "
+                         "%s",
+                         cf.name.c_str(), suggestion.c_str());
+        }
+      }
+    }
   }
 
   *dbptr = nullptr;

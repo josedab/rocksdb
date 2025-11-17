@@ -61,6 +61,7 @@ class UserDefinedIndexFactory;
 
 struct Options;
 struct DbPath;
+enum class ValidationLevel;
 
 using FileTypeSet = SmallEnumSet<FileType, FileType::kBlobFile>;
 using CompactionStyleSet =
@@ -1726,6 +1727,56 @@ struct DBOptions {
   CompactionStyleSet calculate_sst_write_lifetime_hint_set = {
       CompactionStyle::kCompactionStyleLevel};
   // End EXPERIMENTAL
+
+  // Configuration Validation Settings
+  // See config_validator.h for details
+
+  // If true, RocksDB will validate configuration options at DB::Open() time,
+  // catching invalid, dangerous, or suboptimal settings before they cause
+  // issues in production. Validation includes:
+  // - Syntax checks (type/range validation)
+  // - Semantic checks (cross-option dependencies)
+  // - Performance checks (suboptimal settings warnings)
+  // - System resource checks (memory/disk/CPU validation)
+  //
+  // Validation adds 50-100ms overhead to DB::Open() but can prevent
+  // configuration-related outages. When validation fails, DB::Open() returns
+  // Status::InvalidArgument with a detailed error message and suggestions.
+  //
+  // Default: false (opt-in for backward compatibility)
+  // Recommended: true for production deployments
+  // Future: Will default to true in a future major version
+  bool enable_config_validation = false;
+
+  // Specifies which validation levels to perform when enable_config_validation
+  // is true. This allows fine-tuning of validation overhead vs. thoroughness.
+  // See ValidationLevel enum in config_validator.h for options:
+  // - kSyntax: Type/range checks only (<1ms)
+  // - kSemantic: Cross-option dependencies (<10ms)
+  // - kPerformance: Suboptimal settings warnings (<50ms)
+  // - kSystemResource: Memory/disk/CPU checks (<100ms)
+  // - kBasic: kSyntax | kSemantic (fast validation)
+  // - kFull: All checks (complete validation)
+  //
+  // Default: ValidationLevel::kFull
+  // Note: This option has no effect if enable_config_validation is false
+  ValidationLevel validation_level = static_cast<ValidationLevel>(0x0F);
+
+  // Emergency escape hatch to bypass all config validation, even if
+  // enable_config_validation is true. Use only when validation incorrectly
+  // rejects a valid configuration or in emergency situations.
+  //
+  // WARNING: Using this option can lead to:
+  // - Silent performance degradation
+  // - Runtime crashes or assertion failures
+  // - Out-of-memory errors
+  // - Write stalls and operational issues
+  //
+  // If you need to use this, please file a bug report so we can fix the
+  // validation logic.
+  //
+  // Default: false
+  bool bypass_config_validation = false;
 };
 
 // Options to control the behavior of a database (passed to DB::Open)
