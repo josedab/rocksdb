@@ -1726,6 +1726,27 @@ struct DBOptions {
   CompactionStyleSet calculate_sst_write_lifetime_hint_set = {
       CompactionStyle::kCompactionStyleLevel};
   // End EXPERIMENTAL
+
+  // Enable configuration validation at DB::Open() time.
+  // When enabled, RocksDB will validate the configuration for common errors,
+  // invalid option combinations, and suboptimal settings before opening the DB.
+  // This helps catch misconfigurations early with clear error messages.
+  //
+  // Default: false (for backward compatibility, will change to true in future)
+  bool enable_config_validation = false;
+
+  // Level of validation to perform when enable_config_validation is true.
+  // See ValidationLevel enum in config_validator.h for details.
+  //
+  // Default: ValidationLevel::kFull (all checks)
+  int validation_level = 0x0F;  // ValidationLevel::kFull
+
+  // Bypass all configuration validation checks. This is an emergency escape
+  // hatch for production situations where validation incorrectly rejects a
+  // valid configuration. Use with caution.
+  //
+  // Default: false
+  bool bypass_config_validation = false;
 };
 
 // Options to control the behavior of a database (passed to DB::Open)

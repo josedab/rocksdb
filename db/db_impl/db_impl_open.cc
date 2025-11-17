@@ -21,6 +21,7 @@
 #include "monitoring/persistent_stats_history.h"
 #include "monitoring/thread_status_util.h"
 #include "options/options_helper.h"
+#include "rocksdb/config_validator.h"
 #include "rocksdb/options.h"
 #include "rocksdb/table.h"
 #include "rocksdb/wal_filter.h"
@@ -2389,6 +2390,37 @@ Status DBImpl::Open(const DBOptions& db_options, const std::string& dbname,
   s = ValidateOptions(db_options, column_families);
   if (!s.ok()) {
     return s;
+  }
+
+  // Run configuration validation if enabled
+  if (db_options.enable_config_validation &&
+      !db_options.bypass_config_validation) {
+    // Validate each column family
+    for (const auto& cf_desc : column_families) {
+      auto validation_level =
+          static_cast<ValidationLevel>(db_options.validation_level);
+      auto result = ConfigValidator::Validate(db_options, cf_desc.options,
+                                               dbname, validation_level);
+
+      // Print warnings to info log if available
+      if (db_options.info_log && result.HasWarnings()) {
+        for (const auto& warning : result.warnings) {
+          ROCKS_LOG_WARN(db_options.info_log, "%s", warning.c_str());
+        }
+      }
+
+      // Print suggestions to info log if available
+      if (db_options.info_log && result.HasSuggestions()) {
+        for (const auto& suggestion : result.suggestions) {
+          ROCKS_LOG_INFO(db_options.info_log, "%s", suggestion.c_str());
+        }
+      }
+
+      // Return error if validation failed
+      if (!result.status.ok()) {
+        return result.status;
+      }
+    }
   }
 
   *dbptr = nullptr;

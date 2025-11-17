@@ -905,6 +905,7 @@ set(SOURCES
         util/cleanable.cc
         util/coding.cc
         util/compaction_job_stats_impl.cc
+        util/config_validator.cc
         util/comparator.cc
         util/compression.cc
         util/simple_mixed_compressor.cc
@@ -1495,6 +1496,7 @@ if(WITH_TESTS)
         util/autovector_test.cc
         util/bloom_test.cc
         util/coding_test.cc
+        util/config_validator_test.cc
         util/compression_test.cc
         util/crc32c_test.cc
         util/defer_test.cc
