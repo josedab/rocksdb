@@ -10,6 +10,7 @@
 
 #include "db/builder.h"
 #include "db/db_impl/db_impl.h"
+#include "db/db_impl/db_impl_wal_recovery_parallel.h"
 #include "db/error_handler.h"
 #include "db/periodic_task_scheduler.h"
 #include "env/composite_env_wrapper.h"
@@ -1134,7 +1135,49 @@ Status DBImpl::RecoverLogFiles(const std::vector<uint64_t>& wal_numbers,
   uint64_t min_wal_number = 0;
   SetupLogFilesRecovery(wal_numbers, &version_edits, &job_id, &min_wal_number);
 
-  Status status = ProcessLogFiles(
+  Status status;
+
+  // Try parallel WAL recovery if enabled and supported
+  if (immutable_db_options_.parallel_wal_recovery && !read_only) {
+    // Build CF map for parallel recovery
+    std::unordered_map<uint32_t, ColumnFamilyData*> cf_map;
+    for (auto cfd : *versions_->GetColumnFamilySet()) {
+      cf_map[cfd->GetID()] = cfd;
+    }
+
+    ParallelWALRecovery parallel_recovery(this, immutable_db_options_, cf_map);
+
+    if (parallel_recovery.CanUseParallelRecovery()) {
+      ROCKS_LOG_INFO(immutable_db_options_.info_log,
+                     "Attempting parallel WAL recovery for %zu WAL files",
+                     wal_numbers.size());
+
+      // Temporarily release mutex for parallel recovery
+      // (workers need to acquire it for memtable operations)
+      mutex_.Unlock();
+      status = parallel_recovery.Recover(wal_numbers, next_sequence, &version_edits);
+      mutex_.Lock();
+
+      if (status.ok()) {
+        ROCKS_LOG_INFO(immutable_db_options_.info_log,
+                       "Parallel WAL recovery completed successfully");
+        FinishLogFilesRecovery(job_id, status);
+        return status;
+      } else if (status.IsNotSupported()) {
+        // Parallel recovery not available, fall back to sequential
+        ROCKS_LOG_INFO(immutable_db_options_.info_log,
+                       "Parallel WAL recovery not supported, using sequential recovery");
+      } else {
+        // Parallel recovery failed, fall back to sequential
+        ROCKS_LOG_WARN(immutable_db_options_.info_log,
+                       "Parallel WAL recovery failed: %s. Falling back to sequential recovery",
+                       status.ToString().c_str());
+      }
+    }
+  }
+
+  // Fall back to sequential recovery
+  status = ProcessLogFiles(
       wal_numbers, read_only, is_retry, min_wal_number, job_id, next_sequence,
       &version_edits, corrupted_wal_found, recovery_ctx);
 

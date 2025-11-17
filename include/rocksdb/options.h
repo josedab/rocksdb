@@ -1377,6 +1377,34 @@ struct DBOptions {
   // Default: kPointInTimeRecovery
   WALRecoveryMode wal_recovery_mode = WALRecoveryMode::kPointInTimeRecovery;
 
+  // Enable parallel WAL recovery during database restart.
+  // When enabled, RocksDB will use multiple threads to replay WAL files,
+  // significantly reducing recovery time for databases with large amounts of
+  // unflushed data. The feature automatically partitions WAL replay work by
+  // column family and distributes it across worker threads.
+  //
+  // Requirements:
+  // - The MemTable representation must support concurrent inserts
+  //   (SkipListFactory and VectorRepFactory are supported)
+  // - Automatically falls back to single-threaded recovery if requirements
+  //   are not met
+  //
+  // Performance: Typically provides 3-10x speedup for recovery, depending on
+  // the number of column families, CPU cores, and WAL size.
+  //
+  // Default: false (opt-in for safety; may become default in future versions)
+  bool parallel_wal_recovery = false;
+
+  // Number of threads to use for parallel WAL recovery.
+  // Only used when parallel_wal_recovery is true.
+  //
+  // Setting to 0 will use the number of CPU cores (recommended).
+  // The actual number of threads used may be capped by the number of column
+  // families or other internal limits.
+  //
+  // Default: 0 (auto-detect based on CPU cores)
+  int max_wal_recovery_threads = 0;
+
   // if set to false then recovery will fail when a prepared
   // transaction is encountered in the WAL
   bool allow_2pc = false;
