@@ -303,6 +303,7 @@ LIB_SOURCES =                                                   \
   utilities/object_registry.cc                                  \
   utilities/option_change_migration/option_change_migration.cc  \
   utilities/options/options_util.cc                             \
+  utilities/config_diff.cc                                      \
   utilities/persistent_cache/block_cache_tier.cc                \
   utilities/persistent_cache/block_cache_tier_file.cc           \
   utilities/persistent_cache/block_cache_tier_metadata.cc       \
@@ -440,6 +441,7 @@ TOOLS_MAIN_SOURCES =                                                    \
   tools/db_sanity_test.cc                                               \
   tools/ldb.cc                                                          \
   tools/io_tracer_parser.cc                                             \
+  tools/rocksdb_config_diff.cc                                          \
   tools/sst_dump.cc                                                     \
   tools/write_stress.cc                                                 \
   tools/dump/rocksdb_dump.cc                                            \
@@ -646,6 +648,7 @@ TEST_MAIN_SOURCES =                                                     \
   utilities/object_registry_test.cc                                     \
   utilities/option_change_migration/option_change_migration_test.cc     \
   utilities/options/options_util_test.cc                                \
+  utilities/config_diff_test.cc                                         \
   utilities/persistent_cache/hash_table_test.cc                         \
   utilities/persistent_cache/persistent_cache_test.cc                   \
   utilities/simulator_cache/cache_simulator_test.cc                     \

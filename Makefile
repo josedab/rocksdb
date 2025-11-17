@@ -1766,6 +1766,9 @@ options_settable_test: $(OBJ_DIR)/options/options_settable_test.o $(TEST_LIBRARY
 options_util_test: $(OBJ_DIR)/utilities/options/options_util_test.o $(TEST_LIBRARY) $(LIBRARY)
 	$(AM_LINK)
 
+config_diff_test: $(OBJ_DIR)/utilities/config_diff_test.o $(TEST_LIBRARY) $(LIBRARY)
+	$(AM_LINK)
+
 db_bench_tool_test: $(OBJ_DIR)/tools/db_bench_tool_test.o $(BENCH_OBJECTS) $(TEST_LIBRARY) $(LIBRARY)
 	$(AM_LINK)
 
@@ -1833,6 +1836,9 @@ tiered_compaction_test: $(OBJ_DIR)/db/compaction/tiered_compaction_test.o $(TEST
 	$(AM_LINK)
 
 sst_dump: $(OBJ_DIR)/tools/sst_dump.o $(TOOLS_LIBRARY) $(LIBRARY)
+	$(AM_LINK)
+
+rocksdb_config_diff: $(OBJ_DIR)/tools/rocksdb_config_diff.o $(TOOLS_LIBRARY) $(LIBRARY)
 	$(AM_LINK)
 
 blob_dump: $(OBJ_DIR)/tools/blob_dump.o $(TOOLS_LIBRARY) $(LIBRARY)
