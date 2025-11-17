@@ -33,6 +33,11 @@ LIB_SOURCES =                                                   \
   db/c.cc                                                       \
   db/coalescing_iterator.cc                                     \
   db/column_family.cc                                           \
+  db/adaptive_compaction/adaptive_compaction_trigger.cc         \
+  db/adaptive_compaction/gradual_write_controller.cc            \
+  db/adaptive_compaction/rate_tracker.cc                        \
+  db/adaptive_compaction/stall_predictor.cc                     \
+  db/adaptive_compaction/workload_monitor.cc                    \
   db/compaction/compaction.cc                                   \
   db/compaction/compaction_iterator.cc                          \
   db/compaction/compaction_job.cc                               \

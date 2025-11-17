@@ -136,6 +136,45 @@ struct CompactionOptionsFIFO {
   bool operator==(const CompactionOptionsFIFO& rhs) const = default;
 };
 
+// Adaptive Compaction Options
+// EXPERIMENTAL: Machine learning-based compaction scheduling that predicts
+// and prevents write stalls by adaptively adjusting compaction triggers based
+// on workload patterns.
+struct AdaptiveCompactionOptions {
+  // Enable adaptive compaction
+  bool enable_adaptive_compaction = false;
+
+  // Stall prediction model type
+  enum class PredictorType {
+    kLinear,      // Simple linear extrapolation (default)
+    kMLBasic,     // Basic ML model (lightweight) - NOT YET IMPLEMENTED
+    kMLAdvanced   // Full ML model - NOT YET IMPLEMENTED
+  };
+  PredictorType predictor_type = PredictorType::kLinear;
+
+  // Safety margins (seconds before predicted stall to take action)
+  double emergency_margin_sec = 5.0;   // Trigger emergency compaction
+  double proactive_margin_sec = 30.0;  // Trigger normal compaction
+  double soft_limit_margin_sec = 60.0; // Start gradual slowdown
+
+  // Gradual write slowdown
+  bool enable_gradual_slowdown = true;
+  uint64_t max_write_delay_micros = 100;  // Max delay per write
+
+  // Resource scaling - NOT YET IMPLEMENTED
+  bool enable_dynamic_threads = false;
+  int max_emergency_compaction_threads = 16;
+
+  // Monitoring
+  uint64_t monitoring_interval_ms = 1000;  // Check every second
+
+  // Average SST file size estimate (used for prediction)
+  // Default: 64MB (matches target_file_size_base default)
+  uint64_t avg_sst_size_mb = 64;
+
+  bool operator==(const AdaptiveCompactionOptions& rhs) const = default;
+};
+
 // The control option of how the cache tiers will be used. Currently rocksdb
 // support block cache (volatile tier), secondary cache (non-volatile tier).
 // In the future, we may add more caching layers.
@@ -683,6 +722,14 @@ struct AdvancedColumnFamilyOptions {
   // Dynamic change example:
   // SetOptions("compaction_options_fifo", "{max_table_files_size=100;}")
   CompactionOptionsFIFO compaction_options_fifo;
+
+  // EXPERIMENTAL: Adaptive compaction options
+  // Predicts and prevents write stalls by adaptively adjusting compaction
+  // triggers based on workload patterns.
+  //
+  // Note: This is an experimental feature. The API may change in future
+  // versions.
+  AdaptiveCompactionOptions adaptive_compaction;
 
   // An iteration->Next() sequentially skips over keys with the same
   // user-key unless this option is set. This number specifies the number
