@@ -456,6 +456,15 @@ class DBImpl : public DB {
   void EnableManualCompaction() override;
   void DisableManualCompaction() override;
 
+  // Compaction cost estimation methods
+  CompactionEstimate EstimateCompactionCost(ColumnFamilyHandle* column_family,
+                                             int level) override;
+  CompactionEstimate EstimateManualCompactionCost(
+      const CompactRangeOptions& options, ColumnFamilyHandle* column_family,
+      const Slice* begin, const Slice* end) override;
+  double EstimateWriteAmplificationFactor(
+      ColumnFamilyHandle* column_family) override;
+
   using DB::SetOptions;
   Status SetOptions(
       ColumnFamilyHandle* column_family,

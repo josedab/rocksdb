@@ -11658,6 +11658,217 @@ TEST_F(DBCompactionTest, PeriodicTask) {
   ASSERT_EQ(listener->num_periodic_compactions, 1);
   Close();
 }
+
+// Tests for Compaction Cost Estimator API (RFC-0008)
+TEST_F(DBCompactionTest, EstimateCompactionCostBasic) {
+  Options options = CurrentOptions();
+  options.level0_file_num_compaction_trigger = 4;
+  options.write_buffer_size = 10 * 1024 * 1024;  // 10MB
+  options.max_bytes_for_level_base = 40 * 1024 * 1024;  // 40MB
+  options.max_bytes_for_level_multiplier = 4;
+  options.disable_auto_compactions = true;
+  DestroyAndReopen(options);
+
+  Random rnd(301);
+  // Write some data to create files at L0
+  for (int i = 0; i < 5; ++i) {
+    for (int j = 0; j < 100; ++j) {
+      ASSERT_OK(Put(Key(i * 100 + j), rnd.RandomString(1000)));
+    }
+    ASSERT_OK(Flush());
+  }
+
+  // Estimate compaction cost for L0
+  auto estimate = db_->EstimateCompactionCost(db_->DefaultColumnFamily(), 0);
+
+  // Verify that we get reasonable estimates
+  ASSERT_GT(estimate.input_bytes, 0);
+  ASSERT_GE(estimate.estimated_io_bytes, estimate.input_bytes);
+  ASSERT_GT(estimate.estimated_time_sec, 0.0);
+  ASSERT_GT(estimate.write_amplification_factor, 0.0);
+
+  // Verify ToString() method works
+  std::string estimate_str = estimate.ToString();
+  ASSERT_GT(estimate_str.size(), 0);
+  ASSERT_NE(estimate_str.find("MB"), std::string::npos);
+  ASSERT_NE(estimate_str.find("WAF"), std::string::npos);
+}
+
+TEST_F(DBCompactionTest, EstimateCompactionCostEmptyLevel) {
+  Options options = CurrentOptions();
+  options.disable_auto_compactions = true;
+  DestroyAndReopen(options);
+
+  // Estimate compaction cost for empty level
+  auto estimate = db_->EstimateCompactionCost(db_->DefaultColumnFamily(), 0);
+
+  // Should return zeros for empty level
+  ASSERT_EQ(estimate.input_bytes, 0);
+  ASSERT_EQ(estimate.output_bytes, 0);
+  ASSERT_EQ(estimate.estimated_io_bytes, 0);
+}
+
+TEST_F(DBCompactionTest, EstimateCompactionCostInvalidLevel) {
+  Options options = CurrentOptions();
+  DestroyAndReopen(options);
+
+  // Test with invalid level (negative)
+  auto estimate1 = db_->EstimateCompactionCost(db_->DefaultColumnFamily(), -1);
+  ASSERT_EQ(estimate1.input_bytes, 0);
+
+  // Test with level that's too high
+  int max_level = options.num_levels;
+  auto estimate2 =
+      db_->EstimateCompactionCost(db_->DefaultColumnFamily(), max_level);
+  ASSERT_EQ(estimate2.input_bytes, 0);
+}
+
+TEST_F(DBCompactionTest, EstimateManualCompactionCostBasic) {
+  Options options = CurrentOptions();
+  options.disable_auto_compactions = true;
+  DestroyAndReopen(options);
+
+  Random rnd(301);
+  // Write data across multiple levels
+  for (int i = 0; i < 10; ++i) {
+    for (int j = 0; j < 100; ++j) {
+      ASSERT_OK(Put(Key(i * 100 + j), rnd.RandomString(1000)));
+    }
+    ASSERT_OK(Flush());
+  }
+
+  // Estimate manual compaction cost for the entire range
+  CompactRangeOptions cro;
+  auto estimate =
+      db_->EstimateManualCompactionCost(cro, db_->DefaultColumnFamily(),
+                                         nullptr, nullptr);
+
+  // Verify estimates are reasonable
+  ASSERT_GT(estimate.input_bytes, 0);
+  ASSERT_GT(estimate.estimated_io_bytes, 0);
+  ASSERT_GT(estimate.estimated_time_sec, 0.0);
+  ASSERT_GT(estimate.write_amplification_factor, 0.0);
+}
+
+TEST_F(DBCompactionTest, EstimateManualCompactionCostWithRange) {
+  Options options = CurrentOptions();
+  options.disable_auto_compactions = true;
+  DestroyAndReopen(options);
+
+  Random rnd(301);
+  // Write data
+  for (int i = 0; i < 1000; ++i) {
+    ASSERT_OK(Put(Key(i), rnd.RandomString(1000)));
+  }
+  ASSERT_OK(Flush());
+
+  // Estimate for a subset of the range
+  Slice begin = Key(100);
+  Slice end = Key(200);
+  CompactRangeOptions cro;
+  auto estimate = db_->EstimateManualCompactionCost(
+      cro, db_->DefaultColumnFamily(), &begin, &end);
+
+  // Should have non-zero estimates
+  ASSERT_GT(estimate.input_bytes, 0);
+
+  // Estimate for entire range should be larger
+  auto full_estimate =
+      db_->EstimateManualCompactionCost(cro, db_->DefaultColumnFamily(),
+                                         nullptr, nullptr);
+  ASSERT_GE(full_estimate.input_bytes, estimate.input_bytes);
+}
+
+TEST_F(DBCompactionTest, EstimateWriteAmplificationFactor) {
+  Options options = CurrentOptions();
+  options.level0_file_num_compaction_trigger = 4;
+  options.max_bytes_for_level_base = 10 * 1024 * 1024;  // 10MB
+  options.max_bytes_for_level_multiplier = 10;
+  DestroyAndReopen(options);
+
+  // Estimate WAF for empty database
+  double waf_empty =
+      db_->EstimateWriteAmplificationFactor(db_->DefaultColumnFamily());
+  ASSERT_GE(waf_empty, 1.0);
+
+  Random rnd(301);
+  // Write some data
+  for (int i = 0; i < 100; ++i) {
+    ASSERT_OK(Put(Key(i), rnd.RandomString(1000)));
+  }
+  ASSERT_OK(Flush());
+
+  // Estimate WAF with data
+  double waf_with_data =
+      db_->EstimateWriteAmplificationFactor(db_->DefaultColumnFamily());
+  ASSERT_GE(waf_with_data, 1.0);
+  // WAF should be reasonable (typically less than 50 for LSM trees)
+  ASSERT_LT(waf_with_data, 50.0);
+}
+
+TEST_F(DBCompactionTest, EstimateCompactionCostWithMultipleLevels) {
+  Options options = CurrentOptions();
+  options.level0_file_num_compaction_trigger = 2;
+  options.max_bytes_for_level_base = 1024 * 1024;  // 1MB
+  options.max_bytes_for_level_multiplier = 4;
+  options.num_levels = 7;
+  DestroyAndReopen(options);
+
+  Random rnd(301);
+  // Write enough data to create multiple levels
+  for (int i = 0; i < 20; ++i) {
+    for (int j = 0; j < 100; ++j) {
+      ASSERT_OK(Put(Key(i * 100 + j), rnd.RandomString(1000)));
+    }
+    ASSERT_OK(Flush());
+  }
+
+  // Wait for background compactions to create multi-level structure
+  ASSERT_OK(dbfull()->TEST_WaitForCompact());
+
+  // Test estimation for different levels
+  for (int level = 0; level < options.num_levels - 1; ++level) {
+    auto estimate =
+        db_->EstimateCompactionCost(db_->DefaultColumnFamily(), level);
+
+    // If level has data, estimates should be positive
+    if (estimate.input_bytes > 0) {
+      ASSERT_GT(estimate.estimated_io_bytes, 0);
+      ASSERT_GT(estimate.estimated_time_sec, 0.0);
+      ASSERT_GT(estimate.write_amplification_factor, 0.0);
+
+      // WAF should be at least 1.0 (can't write less than you read)
+      ASSERT_GE(estimate.write_amplification_factor, 1.0);
+    }
+  }
+}
+
+TEST_F(DBCompactionTest, EstimateCompactionCostConsistency) {
+  Options options = CurrentOptions();
+  options.disable_auto_compactions = true;
+  DestroyAndReopen(options);
+
+  Random rnd(301);
+  // Write some data
+  for (int i = 0; i < 5; ++i) {
+    for (int j = 0; j < 100; ++j) {
+      ASSERT_OK(Put(Key(i * 100 + j), rnd.RandomString(1000)));
+    }
+    ASSERT_OK(Flush());
+  }
+
+  // Get estimate multiple times - should be consistent
+  auto estimate1 = db_->EstimateCompactionCost(db_->DefaultColumnFamily(), 0);
+  auto estimate2 = db_->EstimateCompactionCost(db_->DefaultColumnFamily(), 0);
+
+  ASSERT_EQ(estimate1.input_bytes, estimate2.input_bytes);
+  ASSERT_EQ(estimate1.output_bytes, estimate2.output_bytes);
+  ASSERT_EQ(estimate1.estimated_io_bytes, estimate2.estimated_io_bytes);
+  ASSERT_EQ(estimate1.estimated_time_sec, estimate2.estimated_time_sec);
+  ASSERT_EQ(estimate1.write_amplification_factor,
+            estimate2.write_amplification_factor);
+}
+
 }  // namespace ROCKSDB_NAMESPACE
 
 int main(int argc, char** argv) {

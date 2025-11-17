@@ -117,6 +117,36 @@ struct GetMergeOperandsOptions {
   ContinueCallback continue_cb;
 };
 
+// Compaction cost estimation result.
+// Used to predict the I/O, time, and write amplification impact
+// of a compaction operation before executing it.
+struct CompactionEstimate {
+  // Total size of input files to be read during compaction
+  uint64_t input_bytes = 0;
+
+  // Expected size of output files after compaction
+  uint64_t output_bytes = 0;
+
+  // Estimated total I/O (read + write) in bytes
+  uint64_t estimated_io_bytes = 0;
+
+  // Estimated time to complete compaction in seconds
+  double estimated_time_sec = 0.0;
+
+  // Write amplification factor for this compaction
+  // (ratio of bytes written to bytes read)
+  double write_amplification_factor = 0.0;
+
+  // Returns a human-readable string representation of the estimate
+  std::string ToString() const {
+    return "Input: " + std::to_string(input_bytes / 1024 / 1024) + "MB, " +
+           "Output: " + std::to_string(output_bytes / 1024 / 1024) + "MB, " +
+           "I/O: " + std::to_string(estimated_io_bytes / 1024 / 1024) + "MB, " +
+           "Time: " + std::to_string(estimated_time_sec) + "s, " +
+           "WAF: " + std::to_string(write_amplification_factor) + "x";
+  }
+};
+
 // A collections of table properties objects, where
 //  key: is the table's file name.
 //  value: the table properties object of the given table.
@@ -1703,6 +1733,68 @@ class DB {
   // manual compactions, and must not be called more times than
   // DisableManualCompaction() has been called.
   virtual void EnableManualCompaction() = 0;
+
+  // Estimate the cost of compacting a specific level to the next level.
+  // This provides predictions for I/O, time, and write amplification
+  // without actually performing the compaction.
+  //
+  // @param column_family The column family to estimate compaction for
+  // @param level The level to compact (will compact from level to level+1)
+  // @return CompactionEstimate containing cost predictions
+  //
+  // This method is useful for:
+  // - Capacity planning and resource allocation
+  // - Understanding compaction impact before execution
+  // - Tuning LSM tree configurations
+  //
+  // Note: Estimates are based on current file metadata and may not account
+  // for dynamic factors like write rates or system load.
+  virtual CompactionEstimate EstimateCompactionCost(
+      ColumnFamilyHandle* column_family, int level) {
+    (void)column_family;
+    (void)level;
+    return CompactionEstimate();
+  }
+
+  // Estimate the cost of a manual compaction operation.
+  // Similar to EstimateCompactionCost but for manual CompactRange operations.
+  //
+  // @param options Compaction options (same as CompactRange)
+  // @param column_family The column family to compact
+  // @param begin Start of key range (nullptr for beginning)
+  // @param end End of key range (nullptr for end)
+  // @return CompactionEstimate containing cost predictions
+  //
+  // Use this before calling CompactRange to understand the operation's
+  // resource requirements and estimated duration.
+  virtual CompactionEstimate EstimateManualCompactionCost(
+      const CompactRangeOptions& options, ColumnFamilyHandle* column_family,
+      const Slice* begin, const Slice* end) {
+    (void)options;
+    (void)column_family;
+    (void)begin;
+    (void)end;
+    return CompactionEstimate();
+  }
+
+  // Estimate the overall write amplification factor for a column family.
+  // This calculates the cumulative WAF across all levels based on current
+  // LSM tree structure and configuration.
+  //
+  // @param column_family The column family to analyze
+  // @return Estimated write amplification factor (e.g., 10.0 means 10x)
+  //
+  // Write amplification represents how many times data is written to storage
+  // relative to the original user write. Lower values indicate better
+  // write efficiency but may trade off with read performance.
+  //
+  // Example: If WAF is 15.0, writing 100GB of user data results in ~1.5TB
+  // of actual disk writes across all compaction levels.
+  virtual double EstimateWriteAmplificationFactor(
+      ColumnFamilyHandle* column_family) {
+    (void)column_family;
+    return 1.0;
+  }
 
   // Wait for all flush and compactions jobs to finish. Jobs to wait include the
   // unscheduled (queued, but not scheduled yet). If the db is shutting down,

@@ -4883,4 +4883,218 @@ void DBImpl::ResetBottomPriCompactionIntent(ColumnFamilyData* cfd,
   c.reset();
 }
 
+CompactionEstimate DBImpl::EstimateCompactionCost(
+    ColumnFamilyHandle* column_family, int level) {
+  if (column_family == nullptr) {
+    return CompactionEstimate();
+  }
+
+  auto* cfd = static_cast_with_check<ColumnFamilyHandleImpl>(column_family)
+                  ->cfd();
+  if (cfd == nullptr) {
+    return CompactionEstimate();
+  }
+
+  InstrumentedMutexLock l(&mutex_);
+  auto* vstorage = cfd->current()->storage_info();
+
+  // Validate level
+  if (level < 0 || level >= cfd->NumberLevels() - 1) {
+    return CompactionEstimate();
+  }
+
+  CompactionEstimate estimate;
+
+  // Get files in the current level
+  const std::vector<FileMetaData*>& level_files = vstorage->LevelFiles(level);
+  if (level_files.empty()) {
+    return estimate;
+  }
+
+  // Calculate input bytes (all files in the level)
+  for (const auto* file : level_files) {
+    estimate.input_bytes += file->fd.GetFileSize();
+  }
+
+  // For level 0, overlaps can be complex; for other levels, calculate overlaps
+  std::set<FileMetaData*> overlapping_files_set;
+  for (const auto* file : level_files) {
+    std::vector<FileMetaData*> overlaps;
+    vstorage->GetOverlappingInputs(level + 1, &file->smallest, &file->largest,
+                                    &overlaps, -1, nullptr);
+    overlapping_files_set.insert(overlaps.begin(), overlaps.end());
+  }
+
+  // Calculate overlapping bytes in next level
+  uint64_t overlap_bytes = 0;
+  for (const auto* file : overlapping_files_set) {
+    overlap_bytes += file->fd.GetFileSize();
+  }
+
+  // Output bytes is approximately input + overlapping bytes
+  // (accounting for deletions and overwrites would reduce this)
+  estimate.output_bytes = estimate.input_bytes + overlap_bytes;
+
+  // Estimated I/O: read input + read overlapping + write output
+  estimate.estimated_io_bytes =
+      estimate.input_bytes + overlap_bytes + estimate.output_bytes;
+
+  // Estimate time based on I/O throughput
+  // Default to 100 MB/s, which is a conservative estimate for modern SSDs
+  // This could be made configurable in the future
+  const double io_throughput_mb_per_sec = 100.0;
+  estimate.estimated_time_sec =
+      (estimate.estimated_io_bytes / 1024.0 / 1024.0) / io_throughput_mb_per_sec;
+
+  // Calculate WAF for this compaction
+  if (estimate.input_bytes > 0) {
+    estimate.write_amplification_factor =
+        static_cast<double>(estimate.output_bytes) / estimate.input_bytes;
+  } else {
+    estimate.write_amplification_factor = 1.0;
+  }
+
+  return estimate;
+}
+
+CompactionEstimate DBImpl::EstimateManualCompactionCost(
+    const CompactRangeOptions& options, ColumnFamilyHandle* column_family,
+    const Slice* begin, const Slice* end) {
+  if (column_family == nullptr) {
+    return CompactionEstimate();
+  }
+
+  auto* cfd = static_cast_with_check<ColumnFamilyHandleImpl>(column_family)
+                  ->cfd();
+  if (cfd == nullptr) {
+    return CompactionEstimate();
+  }
+
+  InstrumentedMutexLock l(&mutex_);
+  auto* vstorage = cfd->current()->storage_info();
+
+  CompactionEstimate estimate;
+
+  // Determine the range to compact
+  InternalKey begin_storage, end_storage;
+  InternalKey* begin_key = nullptr;
+  InternalKey* end_key = nullptr;
+
+  if (begin != nullptr) {
+    begin_storage.SetMinPossibleForUserKey(*begin);
+    begin_key = &begin_storage;
+  }
+  if (end != nullptr) {
+    end_storage.SetMaxPossibleForUserKey(*end);
+    end_key = &end_storage;
+  }
+
+  // For manual compaction, we need to estimate across all levels
+  // or specific levels based on options
+  int start_level = 0;
+  int end_level = cfd->NumberLevels() - 1;
+
+  if (options.target_level >= 0) {
+    end_level = options.target_level;
+  }
+
+  std::set<FileMetaData*> files_to_compact;
+
+  // Collect all files that overlap with the range
+  for (int level = start_level; level <= end_level; ++level) {
+    std::vector<FileMetaData*> level_overlaps;
+    vstorage->GetOverlappingInputs(level, begin_key, end_key, &level_overlaps,
+                                    -1, nullptr);
+    files_to_compact.insert(level_overlaps.begin(), level_overlaps.end());
+  }
+
+  // Calculate input bytes
+  for (const auto* file : files_to_compact) {
+    estimate.input_bytes += file->fd.GetFileSize();
+  }
+
+  // For manual compaction, output is typically smaller due to deletions/updates
+  // Use a conservative estimate of 80% of input size
+  estimate.output_bytes = static_cast<uint64_t>(estimate.input_bytes * 0.8);
+
+  // Estimated I/O: read input + write output
+  estimate.estimated_io_bytes = estimate.input_bytes + estimate.output_bytes;
+
+  // Estimate time based on I/O throughput
+  const double io_throughput_mb_per_sec = 100.0;
+  estimate.estimated_time_sec =
+      (estimate.estimated_io_bytes / 1024.0 / 1024.0) / io_throughput_mb_per_sec;
+
+  // Calculate WAF for manual compaction
+  if (estimate.input_bytes > 0) {
+    estimate.write_amplification_factor =
+        static_cast<double>(estimate.output_bytes) / estimate.input_bytes;
+  } else {
+    estimate.write_amplification_factor = 1.0;
+  }
+
+  return estimate;
+}
+
+double DBImpl::EstimateWriteAmplificationFactor(
+    ColumnFamilyHandle* column_family) {
+  if (column_family == nullptr) {
+    return 1.0;
+  }
+
+  auto* cfd = static_cast_with_check<ColumnFamilyHandleImpl>(column_family)
+                  ->cfd();
+  if (cfd == nullptr) {
+    return 1.0;
+  }
+
+  InstrumentedMutexLock l(&mutex_);
+  auto* vstorage = cfd->current()->storage_info();
+
+  // Calculate cumulative WAF across all levels
+  // This is a simplified model based on LSM tree theory
+  double total_waf = 1.0;  // Start with the initial write to memtable/L0
+
+  int num_levels = cfd->NumberLevels();
+  const auto& cf_options = cfd->GetLatestMutableCFOptions();
+
+  for (int level = 0; level < num_levels - 1; ++level) {
+    uint64_t level_bytes = vstorage->NumLevelBytes(level);
+    if (level_bytes == 0) {
+      continue;
+    }
+
+    // Estimate how many bytes in the next level overlap with this level
+    // For level-based compaction, this is approximately the size of next level
+    // divided by fanout
+    uint64_t next_level_bytes = vstorage->NumLevelBytes(level + 1);
+
+    // WAF contribution from this level
+    // WAF_level = (level_size + overlapping_next_level_size) / level_size
+    // For simplicity, use the compaction multiplier to estimate overlap
+    double level_multiplier =
+        static_cast<double>(cf_options.max_bytes_for_level_multiplier);
+    if (level == 0) {
+      // L0 to L1 compaction typically has higher amplification
+      level_multiplier = std::max(
+          level_multiplier,
+          static_cast<double>(cf_options.level0_file_num_compaction_trigger));
+    }
+
+    // Estimate overlap as a fraction of next level size
+    double overlap_ratio = (next_level_bytes > 0)
+                               ? std::min(1.0, level_multiplier / 10.0)
+                               : 0.0;
+    uint64_t estimated_overlap =
+        static_cast<uint64_t>(next_level_bytes * overlap_ratio);
+
+    // WAF for this level
+    double level_waf =
+        1.0 + (static_cast<double>(estimated_overlap) / level_bytes);
+    total_waf += (level_waf - 1.0);
+  }
+
+  return total_waf;
+}
+
 }  // namespace ROCKSDB_NAMESPACE
