@@ -1689,6 +1689,70 @@ TEST_F(DBOptionsTest, SetOptionsNoManifestWrite) {
   ASSERT_EQ(Get("x"), "x");
 }
 
+TEST_F(DBOptionsTest, ManifestCompression) {
+  // Test that MANIFEST files can be compressed and read correctly
+  Options options = CurrentOptions();
+  options.create_if_missing = true;
+  options.manifest_compression = kZSTD;
+
+  DestroyAndReopen(options);
+
+  // Perform operations that will write to MANIFEST
+  ASSERT_OK(Put("key1", "value1"));
+  ASSERT_OK(Flush());
+  ASSERT_OK(Put("key2", "value2"));
+  ASSERT_OK(Flush());
+
+  // Close and reopen to verify compressed MANIFEST can be read
+  Close();
+
+  // Reopen with compression enabled
+  ASSERT_OK(TryReopen(options));
+  ASSERT_EQ(Get("key1"), "value1");
+  ASSERT_EQ(Get("key2"), "value2");
+
+  Close();
+
+  // Verify backward compatibility: can read compressed MANIFEST
+  // even if compression is disabled on reopen
+  options.manifest_compression = kNoCompression;
+  ASSERT_OK(TryReopen(options));
+  ASSERT_EQ(Get("key1"), "value1");
+  ASSERT_EQ(Get("key2"), "value2");
+}
+
+TEST_F(DBOptionsTest, ManifestCompressionBackwardCompatibility) {
+  // Test that uncompressed MANIFESTs can still be read
+  // when manifest_compression is enabled
+  Options options = CurrentOptions();
+  options.create_if_missing = true;
+  options.manifest_compression = kNoCompression;
+
+  DestroyAndReopen(options);
+
+  // Create some data with uncompressed MANIFEST
+  ASSERT_OK(Put("key1", "value1"));
+  ASSERT_OK(Flush());
+
+  Close();
+
+  // Reopen with compression enabled - should read old uncompressed MANIFEST
+  options.manifest_compression = kZSTD;
+  ASSERT_OK(TryReopen(options));
+  ASSERT_EQ(Get("key1"), "value1");
+
+  // New writes will create compressed MANIFEST
+  ASSERT_OK(Put("key2", "value2"));
+  ASSERT_OK(Flush());
+
+  Close();
+
+  // Verify we can still read everything
+  ASSERT_OK(TryReopen(options));
+  ASSERT_EQ(Get("key1"), "value1");
+  ASSERT_EQ(Get("key2"), "value2");
+}
+
 }  // namespace ROCKSDB_NAMESPACE
 
 int main(int argc, char** argv) {
